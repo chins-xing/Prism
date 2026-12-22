@@ -225,6 +225,18 @@ func TestSemanticState_FuzzyBoundaries(t *testing.T) {
 	}
 }
 
+func TestSemanticMembershipsMatchDocumentedFormula(t *testing.T) {
+	cfg := DefaultConfig()
+	stable, degraded, untrusted, collapse := computeMemberships(0.60, cfg)
+	if stable != 0 || math.Abs(degraded-0.5) > 1e-12 || math.Abs(untrusted-0.5) > 1e-12 || collapse != 0 {
+		t.Fatalf("memberships at 0.60 = (%v,%v,%v,%v), want (0,0.5,0.5,0)", stable, degraded, untrusted, collapse)
+	}
+	_, degraded, untrusted, _ = computeMemberships(0.70, cfg)
+	if math.Abs(degraded-1.0) > 1e-12 || math.Abs(untrusted) > 1e-12 {
+		t.Fatalf("memberships at 0.70 degraded/untrusted = (%v,%v), want (1,0)", degraded, untrusted)
+	}
+}
+
 func TestSemanticBatch(t *testing.T) {
 	cfg := DefaultConfig()
 	cores := []*AssetRiskResult{

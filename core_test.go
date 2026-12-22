@@ -31,6 +31,46 @@ func TestComputeSpillover(t *testing.T) {
 	}
 }
 
+func TestComputeSpilloverIgnoresCriticality(t *testing.T) {
+	got := computeSpillover(0.5, 0.5, 1.0)
+	if math.Abs(got-0.25) > 1e-9 {
+		t.Errorf("computeSpillover(0.5, 0.5, 1.0) = %f, want 0.25 (SRD §14.2 has no criticality term)", got)
+	}
+}
+
+func TestCollapseModifierUsesDocumentedDenominator(t *testing.T) {
+	cfg := DefaultConfig()
+	got := computeCollapseModifier(225, 4, cfg)
+	want := math.Pow(225/(cfg.DebtNormDays*cfg.DebtCap), cfg.CollapseBeta)
+	if math.Abs(got-want) > 1e-12 {
+		t.Errorf("collapse modifier = %f, want %f from SRD §14.6", got, want)
+	}
+}
+
+func TestDynamicScoreOmitsCollapseMultiplier(t *testing.T) {
+	cfg := DefaultConfig()
+	now := int64(30 * 86400)
+	node := &NodeState{
+		HostID:    "h",
+		SSAMScore: 80,
+		FailedChecks: []CheckFailure{
+			{CheckID: "A", Delta: -1, FailUnix: 0},
+			{CheckID: "B", Delta: -1, FailUnix: 0},
+		},
+	}
+	all := map[string]*NodeState{"h": node}
+	res := ComputeDynamicScore(node, nil, all, cfg, now)
+	if res.CollapseModifier <= 0 {
+		t.Fatal("test fixture must exercise a positive CollapseModifier")
+	}
+	debtRaw := computeDebtRaw(node.FailedChecks, cfg.DebtAlpha, now)
+	debtPenalty := math.Min(cfg.DebtCap, debtRaw/cfg.DebtNormDays)
+	want := math.Round(node.SSAMScore*(1-debtPenalty)*100) / 100
+	if res.PrismScore != want {
+		t.Errorf("PrismScore = %f, want %f (collapse factor must not be applied)", res.PrismScore, want)
+	}
+}
+
 func TestOrthogonality(t *testing.T) {
 	cfg := DefaultConfig()
 

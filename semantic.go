@@ -69,13 +69,11 @@ func computeMemberships(sNorm float64, cfg PrismConfig) (stable, degraded, untru
 	// μ_stable: ascending from T_degraded to T_stable
 	stable = trapezoidUp(sNorm, Tdegraded, Tstable)
 
-	// μ_degraded: triangular, peak at center between T_untrusted and T_degraded
-	centerDegraded := (Tdegraded + Tuntrusted) / 2.0
-	degraded = trapezoidTri(sNorm, Tuntrusted, centerDegraded, Tstable)
+	// μ_degraded: rises to 1 at T_degraded, falls to 0 at T_stable
+	degraded = trapezoidTri(sNorm, Tuntrusted, Tdegraded, Tstable)
 
-	// μ_untrusted: triangular, peak at center between T_collapse and T_untrusted
-	centerUntrusted := (Tuntrusted + Tcollapsed) / 2.0
-	untrusted = trapezoidTri(sNorm, Tcollapsed, centerUntrusted, Tdegraded)
+	// μ_untrusted: rises to 1 at T_untrusted, falls to 0 at T_degraded
+	untrusted = trapezoidTri(sNorm, Tcollapsed, Tuntrusted, Tdegraded)
 
 	// μ_collapse: descending from T_collapse to T_untrusted
 	collapse = trapezoidDown(sNorm, Tcollapsed, Tuntrusted)

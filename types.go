@@ -8,7 +8,8 @@ type NodeState struct {
 	HostID       string
 	SSAMScore    float64
 	FailedChecks []CheckFailure
-	Criticality  float64 // 0.0–1.0, 节点重要性权重 (默认 0.5); 被攻陷的关键节点传播更高风险
+	// Criticality 保留以兼容既有输入；SRD 白皮书 §14.2 的 spillover 公式不消费该字段。
+	Criticality float64
 	// Confidence is the node-level intelligence confidence of the SSAM
 	// evidence in [0,1] (design CONFIDENCE_MODEL_DESIGN_2026-09-08 §2.5).
 	// 1.0 means the score rests on fully trusted observations; values < 1

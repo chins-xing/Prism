@@ -43,10 +43,8 @@ func externalRisk(ssamScore float64) float64 {
 }
 
 func computeSpillover(upstreamERisk float64, transmission float64, criticality float64) float64 {
-	if criticality <= 0 {
-		criticality = 0.5
-	}
-	return upstreamERisk * transmission * (0.5 + criticality)
+	_ = criticality // 公式（SRD 白皮书 §14.2）不含 criticality；字段保留用于兼容输入
+	return upstreamERisk * transmission
 }
 
 // computePropagatedRisk calculates aggregated upstream propagation risk.
@@ -144,16 +142,14 @@ func effectiveFailureCount(failures []CheckFailure) float64 {
 // fail concurrently, the trust collapse is super-linear.
 // Single-failure debt is already handled by the debt penalty; collapse only
 // activates when the confidence-weighted failure count is >= 2.
-// Formula: min(1, (sum_debt / (norm * cap * sqrt(n)))^beta) where beta > 1, n >= 2.
+// Formula: min(1, (sum_debt / (norm * cap))^beta) where beta > 1, n >= 2.
 func computeCollapseModifier(debtRaw float64, nFailures float64, cfg PrismConfig) float64 {
 	if nFailures < 2 || debtRaw <= 0 {
 		return 0.0
 	}
-	// Scale denominator by sqrt(n) so multi-failure collapse effect grows
-	// naturally: the same total debt from 4 concurrent failures is more
-	// dangerous than from 1 failure.
-	nFactor := math.Sqrt(nFailures)
-	denom := cfg.DebtNormDays * cfg.DebtCap * nFactor
+	// 公式（SRD 白皮书 §14.6）：分母不随并发失败数缩放；nFailures >= 2
+	// 是单独的门控条件（工程实现白皮书与可信度设计）。
+	denom := cfg.DebtNormDays * cfg.DebtCap
 	if denom <= 0 {
 		return 0.0
 	}
@@ -199,8 +195,9 @@ func ComputeDynamicScore(
 	effFailures := effectiveFailureCount(node.FailedChecks)
 	collapseMod := computeCollapseModifier(debtRaw, effFailures, cfg)
 
-	// Orthogonal dynamic score with collapse correction
-	prismScore := node.SSAMScore * (1.0 - propPenalty) * (1.0 - debtPenalty) * (1.0 - collapseMod)
+	// Orthogonal dynamic score（SRD 白皮书 §14.4：不含 CollapseModifier 因子；
+	// CollapseModifier 作为独立输出保留）。
+	prismScore := node.SSAMScore * (1.0 - propPenalty) * (1.0 - debtPenalty)
 
 	// Floor protection
 	floor := node.SSAMScore * cfg.ScoreFloor
