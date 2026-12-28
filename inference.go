@@ -226,28 +226,19 @@ func (m *MarkovChainModel) Predict(current [4]float64, steps int) (future [4]flo
 	// S_{t+k} = S_t × T^k
 	future = matMulVec4(current, matK)
 
-	// Confidence: entropy-based. Lower entropy → higher confidence.
-	// Also degrades with prediction horizon.
-	entropy := 0.0
-	for _, p := range future {
-		if p > 1e-12 {
-			entropy -= p * math.Log2(p)
+	// Confidence: input concentration decayed with a fixed 7-day horizon constant.
+	const horizonDays = 7.0
+	maxComponent := 0.0
+	for _, p := range current {
+		if math.IsNaN(p) || math.IsInf(p, 0) {
+			return future, 0
+		}
+		if p > maxComponent {
+			maxComponent = p
 		}
 	}
-	maxEntropy := math.Log2(4.0) // log2(4) = 2
-	entropyConf := 1.0 - entropy/maxEntropy
 
-	// Horizon decay: longer predictions are less confident
-	horizonDecay := 1.0 / (1.0 + float64(steps)*0.02)
-
-	// Input concentration: more concentrated current state → higher confidence
-	concentration := 0.0
-	for _, p := range current {
-		concentration += p * p
-	}
-	concentration = math.Sqrt(concentration) // [0.5, 1.0] range for normalized vectors
-
-	confidence = entropyConf * horizonDecay * concentration
+	confidence = maxComponent * math.Exp(-float64(steps)/horizonDays)
 
 	// Clamp
 	confidence = math.Max(0.0, math.Min(1.0, confidence))
@@ -268,33 +259,23 @@ func isZeroMatrix(m [4][4]float64) bool {
 }
 
 // determineTrend classifies the risk trajectory from current to future state vectors.
+// Index 0 Stable, 1 Degraded, 2 Untrusted, 3 Collapse.
 func determineTrend(current, future [4]float64) string {
-	// Priority 1: if collapse probability is already high and staying high → collapsing
-	if current[3] > 0.3 && future[3] > 0.3 {
+	const threshold = 0.1 + 1e-15
+
+	stableDelta := future[0] - current[0]
+	degradedDelta := future[1] - current[1]
+	untrustedDelta := future[2] - current[2]
+	collapseDelta := future[3] - current[3]
+
+	if collapseDelta+untrustedDelta > threshold {
 		return "collapsing"
 	}
-	// Priority 2: if collapse is growing rapidly
-	if future[3]-current[3] > 0.1 {
-		return "collapsing"
-	}
-
-	// Priority 3: weighted score comparison
-	weights := [4]float64{3, 2, 1, 0}
-	nowScore := 0.0
-	futureScore := 0.0
-	for i := 0; i < 4; i++ {
-		nowScore += current[i] * weights[i]
-		futureScore += future[i] * weights[i]
-	}
-
-	delta := futureScore - nowScore
-	const epsilon = 0.03
-
-	if delta > epsilon {
-		return "improving"
-	}
-	if delta < -epsilon {
+	if degradedDelta+untrustedDelta > threshold {
 		return "degrading"
+	}
+	if stableDelta > threshold {
+		return "improving"
 	}
 	return "stable"
 }
@@ -327,8 +308,8 @@ func PredictFuture(semantic *SemanticRiskReport, model InferenceModel, cfg Prism
 	// trustworthy as the LESS trustworthy of (a) the model's own confidence
 	// and (b) the node evidence it rests on. min() is the weakest-link rule:
 	// it never inflates confidence and does not double-count the model
-	// uncertainty (the model already encoded it in its own entropy-based
-	// number). Risk quantities (Trend / CollapseRisk / probabilities) are NOT
+	// uncertainty (the model already encoded it in its own confidence number).
+	// Risk quantities (Trend / CollapseRisk / probabilities) are NOT
 	// touched — only the reported inference confidence.
 	if inputConf := normalizeNodeConfidence(semantic.InputConfidence); inputConf < confidence {
 		confidence = inputConf

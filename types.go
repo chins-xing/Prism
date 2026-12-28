@@ -16,6 +16,9 @@ type NodeState struct {
 	// attenuate the debt each failure accumulates. Zero/unspecified behaves
 	// as 1.0 (legacy).
 	Confidence float64
+	// PropagatedRiskRate 是原始传播风险每天的有符号变化量（无历史估计用）。
+	// 缺省或非有限值按 0 处理。
+	PropagatedRiskRate float64
 }
 
 type CheckFailure struct {

@@ -161,6 +161,7 @@ func computeCollapseModifier(debtRaw float64, nFailures float64, cfg PrismConfig
 // ComputeRiskVelocity calculates the daily score delta between two snapshots.
 // Negative return means the score is degrading.
 // Returns 0 if prior snapshot is absent or invalid.
+// 无历史快照时的一日估计由 ComputeDynamicScore 负责（见 estimateRiskVelocity）。
 func ComputeRiskVelocity(currentScore float64, prior *RiskSnapshot, nowUnix int64) float64 {
 	if prior == nil {
 		return 0.0
@@ -170,6 +171,61 @@ func ComputeRiskVelocity(currentScore float64, prior *RiskSnapshot, nowUnix int6
 		return 0.0
 	}
 	return (currentScore - prior.PrismScore) / deltaDays
+}
+
+// composeDynamicScore 组合乘性评分并施加 floor 与 100 上限（不含 CollapseModifier）。
+func composeDynamicScore(ssam, propPenalty, debtPenalty, scoreFloor float64) float64 {
+	score := ssam * (1.0 - propPenalty) * (1.0 - debtPenalty)
+	floor := ssam * scoreFloor
+	score = math.Max(floor, score)
+	return math.Min(100.0, score)
+}
+
+// estimateRiskVelocity 在无历史快照时做一日前向估计：
+// 明日原始传播 = 今日原始值 + rate，限到 [0,1] 后施加 PropCap；
+// 明日债务只计 FailUnix <= nowUnix，年龄为 (now-FailUnix)/秒+1 天；
+// 复用 composeDynamicScore 得到明日分，减去今日未舍入分，四舍五入 4 位。
+// 分母 <= 0 或非有限、以及速度结果非有限时返回 0。
+func estimateRiskVelocity(node *NodeState, cfg PrismConfig, nowUnix int64, propRiskRaw, todayScore float64) float64 {
+	if propRiskRaw < 0 {
+		propRiskRaw = 0
+	} else if propRiskRaw > 1 {
+		propRiskRaw = 1
+	}
+	rate := node.PropagatedRiskRate
+	if math.IsNaN(rate) || math.IsInf(rate, 0) {
+		rate = 0
+	}
+	tomorrowPropRaw := propRiskRaw + rate
+	if tomorrowPropRaw < 0 {
+		tomorrowPropRaw = 0
+	} else if tomorrowPropRaw > 1 {
+		tomorrowPropRaw = 1
+	}
+	tomorrowPropPenalty := math.Min(cfg.PropCap, tomorrowPropRaw)
+
+	tomorrowDebtRaw := 0.0
+	for _, f := range node.FailedChecks {
+		if f.FailUnix > nowUnix {
+			continue
+		}
+		ageDays := (float64(nowUnix)-float64(f.FailUnix))/secondsPerDay + 1
+		if ageDays <= 0 || math.IsNaN(ageDays) || math.IsInf(ageDays, 0) {
+			continue
+		}
+		tomorrowDebtRaw += math.Abs(f.Delta) * failureConfidence(f) * math.Pow(ageDays, cfg.DebtAlpha)
+	}
+	if cfg.DebtNormDays <= 0 || math.IsNaN(cfg.DebtNormDays) || math.IsInf(cfg.DebtNormDays, 0) {
+		return 0
+	}
+	tomorrowDebtPenalty := math.Min(cfg.DebtCap, tomorrowDebtRaw/cfg.DebtNormDays)
+
+	tomorrowScore := composeDynamicScore(node.SSAMScore, tomorrowPropPenalty, tomorrowDebtPenalty, cfg.ScoreFloor)
+	velocity := math.Round((tomorrowScore-todayScore)*1e4) / 1e4
+	if math.IsNaN(velocity) || math.IsInf(velocity, 0) {
+		return 0
+	}
+	return velocity
 }
 
 // ComputeDynamicScore is the Core Layer entry point.
@@ -197,12 +253,9 @@ func ComputeDynamicScore(
 
 	// Orthogonal dynamic score（SRD 白皮书 §14.4：不含 CollapseModifier 因子；
 	// CollapseModifier 作为独立输出保留）。
-	prismScore := node.SSAMScore * (1.0 - propPenalty) * (1.0 - debtPenalty)
+	prismScore := composeDynamicScore(node.SSAMScore, propPenalty, debtPenalty, cfg.ScoreFloor)
 
-	// Floor protection
-	floor := node.SSAMScore * cfg.ScoreFloor
-	prismScore = math.Max(floor, prismScore)
-	prismScore = math.Min(100.0, prismScore)
+	riskVelocity := estimateRiskVelocity(node, cfg, nowUnix, propRiskRaw, prismScore)
 
 	return AssetRiskResult{
 		HostID:            node.HostID,
@@ -214,7 +267,7 @@ func ComputeDynamicScore(
 		DebtRaw:           math.Round(debtRaw*100) / 100,
 		DebtPenalty:       math.Round(debtPenalty*10000) / 10000,
 		CollapseModifier:  math.Round(collapseMod*10000) / 10000,
-		RiskVelocity:      0.0, // caller fills via ComputeRiskVelocity
+		RiskVelocity:      riskVelocity,
 		Confidence:        nodeConfidence(node),
 		EffectiveFailures: math.Round(effFailures*1000) / 1000,
 	}

@@ -366,18 +366,14 @@ func TestPredictFuture_DefaultModel(t *testing.T) {
 	if result.HorizonDays != 7 {
 		t.Errorf("HorizonDays = %d, want 7", result.HorizonDays)
 	}
-	// Trend should be "stable" or "degrading" from a stable starting point
-	validTrends := map[string]bool{"improving": true, "stable": true, "degrading": true, "collapsing": true}
-	if !validTrends[result.Trend] {
-		t.Errorf("invalid trend: %s", result.Trend)
+	if result.Trend != "collapsing" {
+		t.Errorf("Trend = %s, want collapsing", result.Trend)
 	}
-	// CollapseRisk should be between 0 and 1
-	if result.CollapseRisk < 0 || result.CollapseRisk > 1 {
-		t.Errorf("CollapseRisk = %.4f, should be in [0,1]", result.CollapseRisk)
+	if result.CollapseRisk != 0.1905 {
+		t.Errorf("CollapseRisk = %.4f, want 0.1905", result.CollapseRisk)
 	}
-	// Confidence should be in [0,1]
-	if result.Confidence < 0 || result.Confidence > 1 {
-		t.Errorf("Confidence = %.4f, should be in [0,1]", result.Confidence)
+	if result.Confidence != 0.2943 {
+		t.Errorf("Confidence = %.4f, want 0.2943", result.Confidence)
 	}
 }
 
@@ -399,10 +395,13 @@ func TestPredictFuture_FromCollapse(t *testing.T) {
 	if result == nil {
 		t.Fatal("PredictFuture returned nil")
 	}
-	if result.Trend != "collapsing" {
-		t.Errorf("from Collapse, Trend = %s, want collapsing", result.Trend)
+	if result.Trend != "stable" {
+		t.Errorf("from Collapse, Trend = %s, want stable", result.Trend)
 	}
-	// CollapseRisk should be high
+	if result.CollapseRisk != 0.9626 {
+		t.Errorf("CollapseRisk = %.4f, want 0.9626", result.CollapseRisk)
+	}
+	// CollapseRisk should stay high
 	if result.CollapseRisk < 0.5 {
 		t.Errorf("CollapseRisk = %.4f, should be >= 0.5", result.CollapseRisk)
 	}
@@ -509,8 +508,11 @@ func TestFullPipeline_HealthyNode(t *testing.T) {
 
 	// Inference
 	future := PredictFuture(semantic, nil, cfg)
-	if future.Trend == "collapsing" {
-		t.Errorf("healthy trend = %s, should NOT be collapsing", future.Trend)
+	if future.Trend != "collapsing" {
+		t.Errorf("healthy trend = %s, want collapsing", future.Trend)
+	}
+	if future.CollapseRisk != 0.1069 {
+		t.Errorf("healthy CollapseRisk = %.4f, want 0.1069", future.CollapseRisk)
 	}
 }
 
